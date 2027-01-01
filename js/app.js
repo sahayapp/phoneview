@@ -111,7 +111,7 @@
   }
 
   /* ---------- views ---------- */
-  var VIEW_IDS = ['home', 'mirroring', 'browser', 'youtube', 'video', 'presentation', 'files', 'settings'];
+  var VIEW_IDS = ['home', 'mirroring', 'browser', 'youtube', 'video', 'presentation', 'files', 'settings', 'controller'];
   function showView(view) {
     if (VIEW_IDS.indexOf(view) === -1) view = 'home';
     state.view = view;
@@ -138,8 +138,10 @@
       ? ('Phone paired' + (state.peerName ? ': ' + state.peerName : ''))
       : 'Waiting for phone…';
     try {
-      window.PhoneViewQR.draw($('qr'),
-        JSON.stringify({ server: state.server, room: state.room }), 264);
+      var qrPayload = /^https?:$/.test(window.location.protocol)
+        ? window.location.origin + window.location.pathname + '?mode=phone&room=' + state.room
+        : JSON.stringify({ server: state.server, room: state.room });
+      window.PhoneViewQR.draw($('qr'), qrPayload, 264);
     } catch (e) {
       log('QR error: ' + e.message);
       toast('QR code could not be drawn - use the pairing code');
@@ -290,8 +292,12 @@
         video.play().catch(function () {});
         toast('Tap the screen once to enable sound');
       });
-      $('mirror-empty').hidden = true;
-      if (ev.track.kind === 'video') showView('mirroring');
+      if (ev.track.kind === 'video') {
+        var showMirror = function () { $('mirror-empty').hidden = true; showView('mirroring'); };
+        if (!ev.track.muted) showMirror();
+        ev.track.onunmute = showMirror;
+        ev.track.onmute = function () { $('mirror-empty').hidden = false; };
+      }
       ev.track.onended = function () { $('mirror-empty').hidden = false; };
     };
     pc.ondatachannel = function (ev) {
@@ -872,6 +878,350 @@
     }
   }
 
+
+  /* ---------- phone controller mode (same page, opened on the phone) ----------
+   * Acts as role=phone: offers WebRTC + "control" data channel, exactly
+   * like the APK, so the projector receiver needs no changes. Control,
+   * URL/YouTube, presentation and file sending work without the APK.
+   * Screen mirroring uses getDisplayMedia where the browser offers it
+   * (desktop Chrome); Android Chrome does not, so there the APK is
+   * still needed for mirroring only. */
+  var ctrl = {
+    active: false, ws: null, pc: null, dc: null, pendingIce: [],
+    code: '', cursor: { x: 0.5, y: 0.5 }, mirrorStream: null,
+    videoSender: null, audioSender: null, scanStream: null, scanning: false
+  };
+  function ctrlStatus(t) { var el = $('ctrl-status'); if (el) el.textContent = t; }
+  function parsePairPayload(text) {
+    text = String(text || '').trim();
+    if (!text) return null;
+    try {
+      var o = JSON.parse(text);
+      if (o && (o.room || o.code)) return { code: String(o.room || o.code).toUpperCase(), server: o.server || '' };
+    } catch (e) {}
+    try {
+      var u = new URL(text);
+      var room = u.searchParams.get('room') || u.searchParams.get('code');
+      if (room) return { code: room.toUpperCase(), server: u.searchParams.get('server') || '' };
+    } catch (e) {}
+    var m = text.toUpperCase().match(/[A-Z0-9]{6}/);
+    return m ? { code: m[0], server: '' } : null;
+  }
+  function enterController(autoCode) {
+    ctrl.active = true;
+    // Stop acting as receiver so this device does not hold a room.
+    state.wsWanted = false;
+    clearTimeout(state.wsTimer);
+    if (state.ws) { try { state.ws.onclose = null; state.ws.close(); } catch (e) {} state.ws = null; }
+    teardownPeer(null);
+    showView('controller');
+    setStatus('waiting', 'Phone controller');
+    if (autoCode) { $('ctrl-code').value = autoCode; ctrlConnect(); }
+    updateMirrorNote();
+  }
+  function exitController() {
+    ctrlDisconnect();
+    ctrl.active = false;
+    state.wsWanted = true;
+    showView('home');
+    renderPairing();
+    var mode = (params.get('mode') || '').toLowerCase();
+    if (mode === 'phone' || mode === 'controller') {
+      enterController(/^[A-Z0-9]{6}$/.test(roomParam) ? roomParam : null);
+    } else {
+      connectSignaling();
+    }
+  }
+  function ctrlSendSignal(msg) {
+    if (ctrl.ws && ctrl.ws.readyState === 1) ctrl.ws.send(JSON.stringify(msg));
+  }
+  function ctrlSend(msg) {
+    if (ctrl.dc && ctrl.dc.readyState === 'open') {
+      try { ctrl.dc.send(JSON.stringify(msg)); return true; } catch (e) {}
+    }
+    toast('Not connected yet / আগে কানেক্ট করুন');
+    return false;
+  }
+  function ctrlCmd(action, extra) {
+    var msg = { type: 'cmd', action: action };
+    if (extra) for (var k in extra) msg[k] = extra[k];
+    return ctrlSend(msg);
+  }
+  function ctrlConnect() {
+    var parsed = parsePairPayload($('ctrl-code').value);
+    if (!parsed || !/^[A-Z0-9]{6}$/.test(parsed.code)) {
+      toast('6 অক্ষরের কোড দিন / Enter the 6-character code'); return;
+    }
+    if (parsed.server) state.server = normalizeServer(parsed.server);
+    if (isPlaceholder(state.server)) { toast('Server not set'); return; }
+    ctrlDisconnect(true);
+    ctrl.code = parsed.code;
+    ctrlStatus('Connecting… code ' + ctrl.code);
+    var ws = new WebSocket(state.server + '/ws?room=' + encodeURIComponent(ctrl.code) + '&role=phone');
+    ctrl.ws = ws;
+    ws.onopen = function () { ctrlStatus('Waiting for projector… / প্রজেক্টরের অপেক্ষায়…'); };
+    ws.onmessage = function (ev) {
+      var msg; try { msg = JSON.parse(ev.data); } catch (e) { return; }
+      if (msg.type === 'paired') {
+        ctrlStatus('Projector found — connecting…');
+        ctrlSendSignal({ type: 'hello', name: 'PhoneView Web Controller', protocol: 1 });
+        ctrlStartPeer();
+      } else if (msg.type === 'answer') {
+        if (ctrl.pc) ctrl.pc.setRemoteDescription({ type: 'answer', sdp: msg.sdp }).then(function () {
+          var q = ctrl.pendingIce; ctrl.pendingIce = [];
+          q.forEach(function (c) { ctrl.pc.addIceCandidate(c).catch(function () {}); });
+        }).catch(function (e) { ctrlStatus('Answer error: ' + e.message); });
+      } else if (msg.type === 'ice' && msg.candidate) {
+        var cand = { candidate: msg.candidate, sdpMid: msg.sdpMid, sdpMLineIndex: msg.sdpMLineIndex };
+        if (ctrl.pc && ctrl.pc.remoteDescription) ctrl.pc.addIceCandidate(cand).catch(function () {});
+        else ctrl.pendingIce.push(cand);
+      } else if (msg.type === 'peer-left') {
+        ctrlStatus('Projector disconnected / প্রজেক্টর ছেড়ে গেছে');
+        ctrlTeardownPeer();
+      } else if (msg.type === 'error') {
+        ctrlStatus('Server: ' + msg.message);
+      }
+    };
+    ws.onerror = function () { ctrlStatus('Connection error — internet/server check করুন'); };
+    ws.onclose = function () {
+      if (ctrl.ws === ws) ctrl.ws = null;
+      $('ctrl-disconnect').hidden = true;
+    };
+    $('ctrl-disconnect').hidden = false;
+  }
+  function ctrlStartPeer() {
+    ctrlTeardownPeer();
+    var pc = new RTCPeerConnection({ iceServers: cfg.iceServers || [] });
+    ctrl.pc = pc; ctrl.pendingIce = [];
+    var dc = pc.createDataChannel('control');
+    ctrl.dc = dc;
+    dc.onopen = function () {
+      ctrlStatus('✅ Connected / কানেক্ট হয়েছে — এখন কন্ট্রোল করুন');
+      $('ctrl-panel').hidden = false;
+      ctrlCmd('pointer', { x: ctrl.cursor.x, y: ctrl.cursor.y });
+    };
+    dc.onclose = function () { $('ctrl-panel').hidden = true; };
+    dc.onmessage = function (ev) {
+      try {
+        var msg = JSON.parse(ev.data);
+        if (msg.type === 'file-received') toast('✅ File পৌঁছেছে: ' + msg.name);
+        if (msg.type === 'error') toast('Projector: ' + msg.message);
+      } catch (e) {}
+    };
+    // Pre-negotiated senders so mirroring can replaceTrack without renegotiation.
+    try { ctrl.videoSender = pc.addTransceiver('video', { direction: 'sendrecv' }).sender; } catch (e) {}
+    try { ctrl.audioSender = pc.addTransceiver('audio', { direction: 'sendrecv' }).sender; } catch (e) {}
+    pc.onicecandidate = function (ev) {
+      if (ev.candidate) ctrlSendSignal({ type: 'ice', candidate: ev.candidate.candidate,
+        sdpMid: ev.candidate.sdpMid, sdpMLineIndex: ev.candidate.sdpMLineIndex });
+    };
+    pc.onconnectionstatechange = function () {
+      if (pc.connectionState === 'failed') ctrlStatus('Connection failed — আবার Connect চাপুন');
+    };
+    pc.createOffer().then(function (offer) { return pc.setLocalDescription(offer); })
+      .then(function () { ctrlSendSignal({ type: 'offer', sdp: pc.localDescription.sdp }); })
+      .catch(function (e) { ctrlStatus('Offer error: ' + e.message); });
+  }
+  function ctrlTeardownPeer() {
+    ctrlStopMirror(true);
+    if (ctrl.dc) { try { ctrl.dc.close(); } catch (e) {} ctrl.dc = null; }
+    if (ctrl.pc) { try { ctrl.pc.close(); } catch (e) {} ctrl.pc = null; }
+    ctrl.videoSender = null; ctrl.audioSender = null;
+    $('ctrl-panel').hidden = true;
+  }
+  function ctrlDisconnect(silent) {
+    ctrlStopScan();
+    ctrlTeardownPeer();
+    if (ctrl.ws) { try { ctrl.ws.onclose = null; ctrl.ws.close(); } catch (e) {} ctrl.ws = null; }
+    $('ctrl-disconnect').hidden = true;
+    if (!silent) ctrlStatus('Disconnected');
+  }
+  function updateMirrorNote() {
+    var ok = !!(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia);
+    $('ctrl-mirror-note').textContent = ok
+      ? 'Mirror: এই ব্রাউজার স্ক্রিন শেয়ার সাপোর্ট করে।'
+      : 'নোট: Android Chrome ব্রাউজার থেকে পুরো ফোনের স্ক্রিন মিরর করা যায় না — শুধু মিররিংয়ের জন্য APK লাগবে। কন্ট্রোল, YouTube, ফাইল, প্রেজেন্টেশন APK ছাড়াই চলবে।';
+    $('ctrl-mirror').disabled = false;
+  }
+  function ctrlStartMirror() {
+    if (!(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia)) {
+      toast('এই ব্রাউজারে মিররিং নেই — APK লাগবে শুধু মিররিংয়ের জন্য');
+      updateMirrorNote(); return;
+    }
+    if (!ctrl.pc || !ctrl.videoSender) { toast('আগে Connect করুন'); return; }
+    navigator.mediaDevices.getDisplayMedia({ video: true, audio: true }).then(function (stream) {
+      ctrl.mirrorStream = stream;
+      var vt = stream.getVideoTracks()[0];
+      var at = stream.getAudioTracks()[0];
+      if (vt) ctrl.videoSender.replaceTrack(vt).catch(function (e) { toast('Mirror: ' + e.message); });
+      if (at && ctrl.audioSender) ctrl.audioSender.replaceTrack(at).catch(function () {});
+      if (vt) vt.onended = function () { ctrlStopMirror(); };
+      $('ctrl-mirror').hidden = true; $('ctrl-mirror-stop').hidden = false;
+      toast('🪞 Mirroring চলছে');
+    }).catch(function (e) { toast('Mirror cancelled: ' + e.message); });
+  }
+  function ctrlStopMirror(silent) {
+    if (ctrl.mirrorStream) {
+      ctrl.mirrorStream.getTracks().forEach(function (t) { t.stop(); });
+      ctrl.mirrorStream = null;
+    }
+    if (ctrl.videoSender) ctrl.videoSender.replaceTrack(null).catch(function () {});
+    if (ctrl.audioSender) ctrl.audioSender.replaceTrack(null).catch(function () {});
+    var a = $('ctrl-mirror'), b = $('ctrl-mirror-stop');
+    if (a) a.hidden = false; if (b) b.hidden = true;
+    if (!silent) toast('Mirroring বন্ধ');
+  }
+  function ctrlSendFile(file) {
+    if (!file || !ctrl.dc || ctrl.dc.readyState !== 'open') { toast('আগে Connect করুন'); return; }
+    var max = cfg.maxFileBytes || 100 * 1024 * 1024;
+    if (file.size > max) { toast('File too large'); return; }
+    ctrlSend({ type: 'file-start', name: file.name, mime: file.type || 'application/octet-stream',
+               size: file.size, open: true, id: Date.now() });
+    var CHUNK = 16384, offset = 0;
+    ctrlStatus('Sending ' + file.name + '…');
+    function next() {
+      if (offset >= file.size) {
+        ctrlSend({ type: 'file-end' });
+        ctrlStatus('✅ Connected — file পাঠানো শেষ');
+        return;
+      }
+      if (ctrl.dc.bufferedAmount > 1024 * 1024) { setTimeout(next, 60); return; }
+      file.slice(offset, offset + CHUNK).arrayBuffer().then(function (buf) {
+        try { ctrl.dc.send(buf); } catch (e) { toast('Send failed: ' + e.message); return; }
+        offset += buf.byteLength;
+        ctrlStatus('Sending ' + file.name + ' · ' + Math.round(offset * 100 / file.size) + '%');
+        next();
+      });
+    }
+    next();
+  }
+  function ctrlStopScan() {
+    ctrl.scanning = false;
+    if (ctrl.scanStream) { ctrl.scanStream.getTracks().forEach(function (t) { t.stop(); }); ctrl.scanStream = null; }
+    var v = $('ctrl-scan-video'); if (v) { v.hidden = true; v.srcObject = null; }
+  }
+  function ctrlScan() {
+    if (!('BarcodeDetector' in window) || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      toast('এই ব্রাউজারে QR স্ক্যান নেই — কোডটা লিখে Connect করুন, বা ফোনের ক্যামেরা দিয়ে প্রজেক্টরের QR স্ক্যান করুন');
+      return;
+    }
+    navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } }).then(function (stream) {
+      ctrl.scanStream = stream; ctrl.scanning = true;
+      var v = $('ctrl-scan-video');
+      v.srcObject = stream; v.hidden = false; safePlay(v);
+      var detector = new window.BarcodeDetector({ formats: ['qr_code'] });
+      (function tick() {
+        if (!ctrl.scanning) return;
+        detector.detect(v).then(function (codes) {
+          if (codes && codes.length) {
+            var parsed = parsePairPayload(codes[0].rawValue);
+            ctrlStopScan();
+            if (parsed) {
+              $('ctrl-code').value = parsed.code;
+              if (parsed.server) state.server = normalizeServer(parsed.server);
+              ctrlConnect();
+              return;
+            }
+            toast('QR বোঝা যায়নি — কোড লিখুন');
+          }
+          setTimeout(tick, 250);
+        }).catch(function () { setTimeout(tick, 400); });
+      })();
+    }).catch(function (e) { toast('Camera: ' + e.message); });
+  }
+  function initController() {
+    $('btn-controller-mode').addEventListener('click', function () { enterController(); });
+    $('ctrl-back-receiver').addEventListener('click', exitController);
+    $('ctrl-connect').addEventListener('click', ctrlConnect);
+    $('ctrl-disconnect').addEventListener('click', function () { ctrlDisconnect(); });
+    $('ctrl-scan').addEventListener('click', ctrlScan);
+    $('ctrl-code').addEventListener('keydown', function (ev) { if (ev.key === 'Enter') ctrlConnect(); });
+    Array.prototype.forEach.call(document.querySelectorAll('[data-ctrl]'), function (btn) {
+      btn.addEventListener('click', function () {
+        var a = btn.getAttribute('data-ctrl');
+        if (a === 'click' || a === 'rightclick') ctrlCmd(a, { x: ctrl.cursor.x, y: ctrl.cursor.y });
+        else if (a === 'scroll-up') ctrlCmd('scroll', { dx: 0, dy: -420 });
+        else if (a === 'scroll-down') ctrlCmd('scroll', { dx: 0, dy: 420 });
+        else ctrlCmd(a);
+      });
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('[data-key]'), function (btn) {
+      btn.addEventListener('click', function () { ctrlCmd('key', { key: btn.getAttribute('data-key') }); });
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('[data-media]'), function (btn) {
+      btn.addEventListener('click', function () { ctrlCmd('media', { cmd: btn.getAttribute('data-media') }); });
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('[data-vol]'), function (btn) {
+      btn.addEventListener('click', function () { ctrlCmd('volume', { cmd: btn.getAttribute('data-vol') }); });
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('[data-pres]'), function (btn) {
+      btn.addEventListener('click', function () { ctrlCmd('presentation', { cmd: btn.getAttribute('data-pres') }); });
+    });
+    $('ctrl-send-text').addEventListener('click', function () {
+      var t = $('ctrl-text').value;
+      if (t) { ctrlCmd('text', { text: t }); $('ctrl-text').value = ''; }
+    });
+    $('ctrl-text').addEventListener('keydown', function (ev) {
+      if (ev.key === 'Enter') $('ctrl-send-text').click();
+    });
+    $('ctrl-open-url').addEventListener('click', function () {
+      var u = $('ctrl-url').value.trim();
+      if (u) ctrlCmd(/youtube\.com|youtu\.be/i.test(u) ? 'youtube' : 'open-url', { url: u });
+    });
+    $('ctrl-open-yt').addEventListener('click', function () {
+      var u = $('ctrl-url').value.trim();
+      ctrlCmd('youtube', { url: u || 'https://www.youtube.com/' });
+    });
+    $('ctrl-file').addEventListener('change', function () {
+      if (this.files && this.files[0]) ctrlSendFile(this.files[0]);
+      this.value = '';
+    });
+    $('ctrl-mirror').addEventListener('click', ctrlStartMirror);
+    $('ctrl-mirror-stop').addEventListener('click', function () { ctrlStopMirror(); });
+
+    var pad = $('ctrl-touchpad'), last = null, downAt = 0, moved = 0, pointers = {};
+    var lastSend = 0;
+    function padPos(ev) { return { x: ev.clientX, y: ev.clientY }; }
+    pad.addEventListener('pointerdown', function (ev) {
+      pad.setPointerCapture(ev.pointerId);
+      pointers[ev.pointerId] = padPos(ev);
+      last = padPos(ev); downAt = Date.now(); moved = 0;
+      ev.preventDefault();
+    });
+    pad.addEventListener('pointermove', function (ev) {
+      if (!pointers[ev.pointerId] || !last) return;
+      var p = padPos(ev), count = Object.keys(pointers).length;
+      var dx = p.x - last.x, dy = p.y - last.y;
+      pointers[ev.pointerId] = p; last = p;
+      moved += Math.abs(dx) + Math.abs(dy);
+      if (count >= 2) {
+        if (Math.abs(dy) > 2) ctrlCmd('scroll', { dx: 0, dy: Math.round(dy * 3) });
+        return;
+      }
+      ctrl.cursor.x = Math.min(1, Math.max(0, ctrl.cursor.x + dx / pad.clientWidth * 1.4));
+      ctrl.cursor.y = Math.min(1, Math.max(0, ctrl.cursor.y + dy / pad.clientHeight * 1.4));
+      var now = Date.now();
+      if (now - lastSend > 30) {
+        lastSend = now;
+        if (ctrl.dc && ctrl.dc.readyState === 'open') {
+          try { ctrl.dc.send(JSON.stringify({ type: 'cmd', action: 'pointer', x: ctrl.cursor.x, y: ctrl.cursor.y })); } catch (e) {}
+        }
+      }
+      ev.preventDefault();
+    });
+    function padUp(ev) {
+      delete pointers[ev.pointerId];
+      if (Object.keys(pointers).length === 0) {
+        if (Date.now() - downAt < 300 && moved < 12) {
+          ctrlCmd('click', { x: ctrl.cursor.x, y: ctrl.cursor.y });
+        }
+        last = null;
+      }
+    }
+    pad.addEventListener('pointerup', padUp);
+    pad.addEventListener('pointercancel', padUp);
+  }
+
   /* ---------- wiring UI ---------- */
   function init() {
     var params = new URLSearchParams(window.location.search);
@@ -982,6 +1332,7 @@
       moveCursor(ev.clientX / window.innerWidth, ev.clientY / window.innerHeight);
     });
 
+    initController();
     renderPairing();
     renderSlide();
     renderFiles();
@@ -991,7 +1342,12 @@
       toast('This browser does not support WebRTC - mirroring will not work');
       log('RTCPeerConnection missing');
     }
-    connectSignaling();
+    var mode = (params.get('mode') || '').toLowerCase();
+    if (mode === 'phone' || mode === 'controller') {
+      enterController(/^[A-Z0-9]{6}$/.test(roomParam) ? roomParam : null);
+    } else {
+      connectSignaling();
+    }
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
