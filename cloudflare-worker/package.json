@@ -1,0 +1,16 @@
+{
+  "description": "PhoneView WebRTC signaling: Cloudflare Worker + Durable Object rooms, plus a zero-dependency LAN dev server.",
+  "engines": {
+    "node": ">=18"
+  },
+  "name": "phoneview-signaling",
+  "private": true,
+  "scripts": {
+    "deploy": "npx wrangler deploy",
+    "dev": "node dev-server.js",
+    "test": "node --test \"test/*.test.js\"",
+    "wrangler-dev": "npx wrangler dev"
+  },
+  "type": "module",
+  "version": "1.0.0"
+}
