@@ -179,3 +179,20 @@ code { font-family: monospace; }
   .brand { font-size: 17px; }
   #status-text { display: none; }
 }
+
+/* Phone controller */
+.ctrl-wrap { max-width: 640px; margin: 0 auto; }
+.ctrl-wrap input[type="text"] {
+  flex: 1 1 auto; min-width: 0; font-size: 17px; padding: 11px 14px;
+  border-radius: 12px; border: 1px solid var(--border);
+  background: var(--bg); color: var(--text); font-family: inherit;
+}
+#ctrl-touchpad {
+  height: 240px; margin: 14px 0; border: 2px dashed var(--border);
+  border-radius: 18px; background: var(--panel);
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  text-align: center; touch-action: none; user-select: none; -webkit-user-select: none;
+  font-size: 17px; padding: 12px;
+}
+#ctrl-touchpad:active { border-color: var(--accent); }
+#ctrl-panel .btn { min-height: 44px; }
