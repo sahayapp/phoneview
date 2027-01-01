@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PhoneView Projector</title>
+<meta name="description" content="PhoneView projector receiver: mirror your phone, play video, show presentations.">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-connect" viewBox="0 0 24 24"><path d="M8 12h8M10 6H7a4 4 0 0 0 0 8h3M14 10h3a4 4 0 0 1 0 8h-3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" transform="translate(0,-2)"/></symbol>
+  <symbol id="i-mirror" viewBox="0 0 24 24"><rect x="7" y="2" width="10" height="20" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M11 18h2" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+  <symbol id="i-youtube" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="4" fill="none" stroke="currentColor" stroke-width="2"/><path d="M10 9l5 3-5 3z" fill="currentColor"/></symbol>
+  <symbol id="i-facebook" viewBox="0 0 24 24"><path d="M15 3h-2.5A3.5 3.5 0 0 0 9 6.5V9H6.5v3.5H9V21h3.8v-8.5h2.7l.5-3.5h-3.2V6.8c0-.5.4-.8.9-.8H15z" fill="currentColor"/></symbol>
+  <symbol id="i-browser" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.7 3.8 9S14.5 18.4 12 21c-2.5-2.6-3.8-5.7-3.8-9S9.5 5.6 12 3z" fill="none" stroke="currentColor" stroke-width="2"/></symbol>
+  <symbol id="i-video" viewBox="0 0 24 24"><rect x="2" y="5" width="14" height="14" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M16 10l6-3v10l-6-3z" fill="currentColor"/></symbol>
+  <symbol id="i-presentation" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="13" rx="1" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 16v3M8 21l4-2 4 2M7 12l3-3 3 2 4-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-files" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></symbol>
+  <symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 2.8v3M12 18.2v3M2.8 12h3M18.2 12h3M5.5 5.5l2.1 2.1M16.4 16.4l2.1 2.1M18.5 5.5l-2.1 2.1M7.6 16.4l-2.1 2.1" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+</svg>
+
+<header id="topbar">
+  <div class="brand"><span class="brand-mark">PV</span> PhoneView</div>
+  <div id="status" class="status status-offline" role="status" aria-live="polite">
+    <span class="dot"></span><span id="status-text">Starting…</span>
+  </div>
+  <div class="top-actions">
+    <button id="btn-theme" class="icon-btn" title="Dark / light">◐</button>
+    <button id="btn-fullscreen" class="icon-btn" title="Fullscreen">⛶</button>
+    <button id="btn-home" class="icon-btn" title="Home">⌂</button>
+  </div>
+</header>
+
+<main id="main">
+  <!-- HOME -->
+  <section id="view-home" class="view active">
+    <div class="home-grid">
+      <div class="pair-panel card">
+        <h1>Connect your phone</h1>
+        <p class="muted">Open PhoneView on your phone, scan this code — or type the pairing code.</p>
+        <canvas id="qr" width="264" height="264" aria-label="Pairing QR code"></canvas>
+        <div id="pair-code" class="pair-code" aria-label="Pairing code">------</div>
+        <div id="server-line" class="muted small"></div>
+        <div id="server-warning" class="warning" hidden>
+          Signaling server not set. Open <b>Settings</b> and enter your Worker
+          URL (or add <code>?server=wss://…</code> to this page URL).
+        </div>
+        <div id="peer-line" class="muted small"></div>
+      </div>
+      <nav class="tiles" id="tiles" aria-label="Home">
+        <button class="tile" data-view="connect"><svg><use href="#i-connect"/></svg><span>Connect</span></button>
+        <button class="tile" data-view="mirroring"><svg><use href="#i-mirror"/></svg><span>Mirroring</span></button>
+        <button class="tile" data-view="youtube"><svg><use href="#i-youtube"/></svg><span>YouTube</span></button>
+        <button class="tile" data-view="facebook"><svg><use href="#i-facebook"/></svg><span>Facebook</span></button>
+        <button class="tile" data-view="browser"><svg><use href="#i-browser"/></svg><span>Browser</span></button>
+        <button class="tile" data-view="video"><svg><use href="#i-video"/></svg><span>Video</span></button>
+        <button class="tile" data-view="presentation"><svg><use href="#i-presentation"/></svg><span>Presentation</span></button>
+        <button class="tile" data-view="files"><svg><use href="#i-files"/></svg><span>Files</span></button>
+        <button class="tile" data-view="settings"><svg><use href="#i-settings"/></svg><span>Settings</span></button>
+      </nav>
+    </div>
+  </section>
+
+  <!-- MIRRORING -->
+  <section id="view-mirroring" class="view stage-view">
+    <video id="mirror-video" autoplay playsinline></video>
+    <div id="mirror-empty" class="empty">
+      <h2>Waiting for phone screen…</h2>
+      <p class="muted">Pair with code <b class="code-inline">------</b>, then start mirroring on the phone.</p>
+      <button class="btn" data-goto="home">Show pairing code</button>
+    </div>
+    <div class="stage-bar">
+      <span id="mirror-info" class="muted small"></span>
+      <button class="btn small-btn" id="mirror-mute">Mute</button>
+      <button class="btn small-btn" id="mirror-fit">Fit: contain</button>
+      <button class="btn small-btn" data-goto="home">Home</button>
+    </div>
+  </section>
+
+  <!-- BROWSER / FACEBOOK (shared frame view) -->
+  <section id="view-browser" class="view frame-view">
+    <form class="url-bar" id="browser-form">
+      <button type="button" class="btn small-btn" data-goto="home">⌂</button>
+      <input id="browser-url" type="text" inputmode="url" autocomplete="off"
+             placeholder="Type a website address, e.g. example.com" aria-label="Website address">
+      <button class="btn" type="submit">Open</button>
+      <button class="btn small-btn" type="button" id="browser-newtab">New tab ↗</button>
+    </form>
+    <div class="frame-wrap">
+      <iframe id="browser-frame" title="Browser" sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-presentation"
+              allow="autoplay; fullscreen; encrypted-media; picture-in-picture" allowfullscreen></iframe>
+      <div id="browser-empty" class="empty">
+        <h2>Browser</h2>
+        <p class="muted">Type an address above, or send a link from the phone.<br>
+        Some sites (including Facebook) refuse to load inside another page —
+        use <b>New tab ↗</b> for those.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- YOUTUBE -->
+  <section id="view-youtube" class="view frame-view">
+    <form class="url-bar" id="youtube-form">
+      <button type="button" class="btn small-btn" data-goto="home">⌂</button>
+      <input id="youtube-url" type="text" inputmode="url" autocomplete="off"
+             placeholder="Paste a YouTube link or video ID" aria-label="YouTube link">
+      <button class="btn" type="submit">Play</button>
+    </form>
+    <div class="frame-wrap dark-frame">
+      <iframe id="youtube-frame" title="YouTube player"
+              allow="autoplay; fullscreen; encrypted-media; picture-in-picture" allowfullscreen></iframe>
+      <div id="youtube-empty" class="empty">
+        <h2>YouTube</h2>
+        <p class="muted">Paste a link above, or share one from the phone.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- VIDEO -->
+  <section id="view-video" class="view stage-view">
+    <video id="media-video" controls playsinline></video>
+    <div id="video-empty" class="empty">
+      <h2>Video</h2>
+      <p class="muted">Send a video from the phone, or open one from this device.</p>
+      <label class="btn">Open video file
+        <input id="video-file" type="file" accept="video/*,audio/*" hidden>
+      </label>
+    </div>
+    <div class="stage-bar">
+      <span id="media-name" class="muted small"></span>
+      <label class="btn small-btn">Open file<input id="video-file-2" type="file" accept="video/*,audio/*" hidden></label>
+      <button class="btn small-btn" data-goto="home">Home</button>
+    </div>
+  </section>
+
+  <!-- PRESENTATION -->
+  <section id="view-presentation" class="view stage-view">
+    <div id="pres-stage">
+      <img id="pres-img" alt="Slide" hidden>
+      <embed id="pres-pdf" type="application/pdf" hidden>
+      <div id="pres-empty" class="empty">
+        <h2>Presentation</h2>
+        <p class="muted">Send images or a PDF from the phone, or open files here.
+        Use ← → keys or the phone to change slides.</p>
+        <label class="btn">Open images / PDF
+          <input id="pres-file" type="file" accept="image/*,application/pdf" multiple hidden>
+        </label>
+      </div>
+    </div>
+    <div class="stage-bar">
+      <button class="btn small-btn" id="pres-prev">◀ Prev</button>
+      <span id="pres-info" class="muted small"></span>
+      <button class="btn small-btn" id="pres-next">Next ▶</button>
+      <a class="btn small-btn" id="pres-open" target="_blank" rel="noopener" hidden>Open PDF ↗</a>
+      <label class="btn small-btn">Add files<input id="pres-file-2" type="file" accept="image/*,application/pdf" multiple hidden></label>
+      <button class="btn small-btn" data-goto="home">Home</button>
+    </div>
+  </section>
+
+  <!-- FILES -->
+  <section id="view-files" class="view">
+    <div class="page-head">
+      <h2>Files</h2>
+      <label class="btn">Add from this device
+        <input id="files-file" type="file" multiple hidden>
+      </label>
+      <button class="btn" data-goto="home">Home</button>
+    </div>
+    <p class="muted small">Files sent from the phone appear here. They are kept in
+    memory only — reloading this page clears them.</p>
+    <div id="file-list" class="file-list"></div>
+    <div id="files-empty" class="empty"><p class="muted">No files yet.</p></div>
+  </section>
+
+  <!-- SETTINGS -->
+  <section id="view-settings" class="view">
+    <div class="page-head"><h2>Settings</h2><button class="btn" data-goto="home">Home</button></div>
+    <div class="card settings-card">
+      <label for="set-server">Signaling server</label>
+      <div class="row">
+        <input id="set-server" type="text" inputmode="url" autocomplete="off"
+               placeholder="wss://phoneview-signaling.example.workers.dev">
+        <button class="btn" id="set-server-save">Save &amp; reconnect</button>
+      </div>
+      <p class="muted small">Cloudflare Worker URL, or <code>ws://&lt;computer-ip&gt;:8787</code>
+      for the local dev server. Saved on this device.</p>
+      <div class="row wrap">
+        <button class="btn" id="set-new-code">New pairing code</button>
+        <button class="btn" id="set-theme">Toggle dark / light</button>
+        <button class="btn" id="set-fullscreen">Fullscreen</button>
+        <button class="btn danger" id="set-disconnect">Disconnect phone</button>
+      </div>
+      <h3>Connection</h3>
+      <div id="conn-info" class="muted small"></div>
+      <h3>Log</h3>
+      <pre id="log" class="log" aria-live="polite"></pre>
+    </div>
+  </section>
+</main>
+
+<div id="transfer" hidden>
+  <div id="transfer-label">Receiving…</div>
+  <div class="progress"><div id="transfer-bar"></div></div>
+</div>
+<div id="cursor" hidden aria-hidden="true"></div>
+<div id="toast" hidden role="status"></div>
+
+<script src="config.js"></script>
+<script src="js/qr.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
