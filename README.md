@@ -22,3 +22,11 @@ Phone (Samsung Galaxy A36) = controller + screen source. Projector (Android 9, 2
 - QR scan in app: manual code entry (no ML Kit bundled).
 - STUN included; TURN configurable, not bundled (needs a TURN provider account).
 - Not yet tested on the real A36 + projector hardware.
+
+## Phone controller (no APK needed for control)
+Open the same receiver link on the phone: tap **Control from phone**, or scan
+the projector QR (it opens `?mode=phone&room=CODE` and auto-connects), or type
+the 6-character code. Touchpad, keyboard, URL/YouTube, presentation, media,
+volume and file sending work in the phone browser. Screen mirroring uses
+`getDisplayMedia` where available (desktop Chrome); Android Chrome does not
+offer it, so full phone-screen mirroring still needs the APK.

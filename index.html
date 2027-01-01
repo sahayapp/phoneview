@@ -40,7 +40,7 @@
     <div class="home-grid">
       <div class="pair-panel card">
         <h1>Connect your phone</h1>
-        <p class="muted">Open PhoneView on your phone, scan this code — or type the pairing code.</p>
+        <p class="muted">ফোনে এই একই লিংক খুলে QR স্ক্যান করুন বা কোড দিন।<br>Open this same link on your phone, scan the QR — or type the pairing code. APK is not needed for control.</p>
         <canvas id="qr" width="264" height="264" aria-label="Pairing QR code"></canvas>
         <div id="pair-code" class="pair-code" aria-label="Pairing code">------</div>
         <div id="server-line" class="muted small"></div>
@@ -49,6 +49,7 @@
           URL (or add <code>?server=wss://…</code> to this page URL).
         </div>
         <div id="peer-line" class="muted small"></div>
+        <button class="btn" id="btn-controller-mode" style="margin-top:14px;width:100%">📱 ফোন থেকে কন্ট্রোল করুন / Control from phone</button>
       </div>
       <nav class="tiles" id="tiles" aria-label="Home">
         <button class="tile" data-view="connect"><svg><use href="#i-connect"/></svg><span>Connect</span></button>
@@ -197,6 +198,80 @@
       <div id="conn-info" class="muted small"></div>
       <h3>Log</h3>
       <pre id="log" class="log" aria-live="polite"></pre>
+    </div>
+  </section>
+
+  <!-- PHONE CONTROLLER (same link, opened on the phone) -->
+  <section id="view-controller" class="view">
+    <div class="ctrl-wrap">
+      <h2>📱 ফোন কন্ট্রোলার / Phone Controller</h2>
+      <p class="muted small">প্রজেক্টরের স্ক্রিনে দেখানো কোড দিন বা QR স্ক্যান করুন। APK ছাড়াই কন্ট্রোল চলবে।
+      Enter the code shown on the projector, or scan its QR. No APK needed for control.</p>
+      <div class="row">
+        <input id="ctrl-code" type="text" maxlength="6" autocomplete="off" autocapitalize="characters"
+               placeholder="ABC123" aria-label="Pairing code" style="text-transform:uppercase;letter-spacing:4px;font-size:22px;text-align:center">
+      </div>
+      <div class="row wrap">
+        <button class="btn" id="ctrl-connect">Connect / কানেক্ট</button>
+        <button class="btn" id="ctrl-scan">📷 QR স্ক্যান / Scan QR</button>
+        <button class="btn danger" id="ctrl-disconnect" hidden>Disconnect</button>
+        <button class="btn small-btn" id="ctrl-back-receiver">প্রজেক্টর মোড / Projector mode</button>
+      </div>
+      <video id="ctrl-scan-video" playsinline muted hidden style="width:100%;border-radius:14px"></video>
+      <div id="ctrl-status" class="muted small" role="status">Not connected</div>
+
+      <div id="ctrl-panel" hidden>
+        <div id="ctrl-touchpad" aria-label="Touchpad">Touchpad — আঙুল ঘষুন, ট্যাপ = ক্লিক<br><span class="muted small">Drag to move pointer · tap to click · two-finger drag to scroll</span></div>
+        <div class="row wrap">
+          <button class="btn small-btn" data-ctrl="click">Click</button>
+          <button class="btn small-btn" data-ctrl="rightclick">Right click</button>
+          <button class="btn small-btn" data-ctrl="scroll-up">Scroll ↑</button>
+          <button class="btn small-btn" data-ctrl="scroll-down">Scroll ↓</button>
+        </div>
+        <div class="row">
+          <input id="ctrl-text" type="text" autocomplete="off" placeholder="লিখুন / Type text…" aria-label="Text to send">
+          <button class="btn" id="ctrl-send-text">Send</button>
+        </div>
+        <div class="row wrap">
+          <button class="btn small-btn" data-key="Enter">Enter</button>
+          <button class="btn small-btn" data-key="Backspace">⌫</button>
+          <button class="btn small-btn" data-key="Escape">Back/Esc</button>
+          <button class="btn small-btn" data-key="ArrowLeft">←</button>
+          <button class="btn small-btn" data-key="ArrowUp">↑</button>
+          <button class="btn small-btn" data-key="ArrowDown">↓</button>
+          <button class="btn small-btn" data-key="ArrowRight">→</button>
+        </div>
+        <div class="row wrap">
+          <button class="btn small-btn" data-ctrl="back">Back</button>
+          <button class="btn small-btn" data-ctrl="home">Home</button>
+          <button class="btn small-btn" data-ctrl="fullscreen">Fullscreen</button>
+          <button class="btn small-btn" data-media="toggle">▶/⏸</button>
+          <button class="btn small-btn" data-media="seek-back">−10s</button>
+          <button class="btn small-btn" data-media="seek-forward">+10s</button>
+          <button class="btn small-btn" data-vol="down">Vol −</button>
+          <button class="btn small-btn" data-vol="up">Vol +</button>
+          <button class="btn small-btn" data-vol="toggle-mute">Mute</button>
+        </div>
+        <div class="row">
+          <input id="ctrl-url" type="text" inputmode="url" autocomplete="off" placeholder="YouTube / website link…" aria-label="URL to open on projector">
+          <button class="btn" id="ctrl-open-url">Open</button>
+          <button class="btn" id="ctrl-open-yt">YouTube</button>
+        </div>
+        <div class="row wrap">
+          <button class="btn small-btn" data-pres="start">Presentation start</button>
+          <button class="btn small-btn" data-pres="prev">◀ Prev slide</button>
+          <button class="btn small-btn" data-pres="next">Next slide ▶</button>
+          <button class="btn small-btn" data-pres="exit">Exit</button>
+          <label class="btn small-btn">📁 ফাইল পাঠান / Send file
+            <input id="ctrl-file" type="file" hidden>
+          </label>
+        </div>
+        <div class="row wrap">
+          <button class="btn" id="ctrl-mirror">🪞 স্ক্রিন মিররিং / Mirror screen</button>
+          <button class="btn danger" id="ctrl-mirror-stop" hidden>Stop mirroring</button>
+        </div>
+        <p class="muted small" id="ctrl-mirror-note"></p>
+      </div>
     </div>
   </section>
 </main>
